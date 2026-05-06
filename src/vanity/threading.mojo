@@ -10,7 +10,7 @@ from memory import UnsafePointer
 from sys.info import num_performance_cores
 
 from .ed25519 import BasePointTable, derive_keypair_with_table
-from .base58 import encode_base58, encode_base58_check_prefix, check_vanity
+from .base58 import encode_base58, encode_base58_check_prefix, check_vanity, check_vanity_with_case
 from .prng import generate_seed
 from .cpu_worker import VanityMatch, MatchCriteria
 
@@ -29,6 +29,17 @@ fn parallel_search(
     batch_size: Int,
     criteria: MatchCriteria,
     num_workers: Int,
+) -> List[VanityMatch]:
+    return parallel_search_case(master_key, start_counter, batch_size, criteria, num_workers, False)
+
+
+fn parallel_search_case(
+    master_key: UInt64,
+    start_counter: UInt64,
+    batch_size: Int,
+    criteria: MatchCriteria,
+    num_workers: Int,
+    ignore_case: Bool,
 ) -> List[VanityMatch]:
     """Process a batch of seeds across multiple CPU threads.
 
@@ -67,7 +78,7 @@ fn parallel_search(
     var seed_indices = idx_buf.unsafe_ptr()
 
     # Capture search parameters for threads
-    var prefix_only = len(criteria.prefix) > 0 and len(criteria.contains) == 0 and len(criteria.suffix) == 0
+    var prefix_only = len(criteria.prefix) > 0 and len(criteria.contains) == 0 and len(criteria.suffix) == 0 and not ignore_case
 
     @parameter
     fn worker(tid: Int):
@@ -99,7 +110,7 @@ fn parallel_search(
                 is_match = len(b58) > 0
             else:
                 var b58 = encode_base58(pubkey)
-                is_match = check_vanity(b58, criteria.prefix, criteria.contains, criteria.suffix)
+                is_match = check_vanity_with_case(b58, criteria.prefix, criteria.contains, criteria.suffix, ignore_case)
 
             if is_match:
                 var slot = slot_base + my_matches

@@ -256,3 +256,48 @@ fn check_vanity(
             return False
 
     return True
+
+
+fn to_ascii_lower(s: String) -> String:
+    """Lowercase ASCII letters in a string."""
+    var bytes = s.as_bytes()
+    var out = List[UInt8](capacity=len(bytes))
+    for i in range(len(bytes)):
+        var b = bytes[i]
+        if b >= UInt8(65) and b <= UInt8(90):
+            out.append(b + UInt8(32))
+        else:
+            out.append(b)
+    return String(unsafe_from_utf8=out^)
+
+
+fn check_vanity_with_case(
+    pubkey_b58: String,
+    prefix: String,
+    contains: String,
+    suffix: String,
+    ignore_case: Bool,
+) -> Bool:
+    """Check vanity criteria with optional ASCII case folding."""
+    if not ignore_case:
+        return check_vanity(pubkey_b58, prefix, contains, suffix)
+
+    return check_vanity(
+        to_ascii_lower(pubkey_b58),
+        to_ascii_lower(prefix),
+        to_ascii_lower(contains),
+        to_ascii_lower(suffix),
+    )
+
+
+fn is_base58_pattern(s: String) -> Bool:
+    """Return true if every byte in s is in the Solana/Base58 alphabet."""
+    var rv = _b58_reverse()
+    var bytes = s.as_bytes()
+    for i in range(len(bytes)):
+        var b = bytes[i]
+        if Int(b) >= 128:
+            return False
+        if Int(rv[Int(b)]) < 0:
+            return False
+    return True

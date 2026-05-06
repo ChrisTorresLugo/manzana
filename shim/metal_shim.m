@@ -10,6 +10,17 @@
 #include "metal_shim.h"
 #include <string.h>
 
+static id<MTLDevice> metal_create_device(void) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device) return device;
+
+    NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
+    if (devices && [devices count] > 0) {
+        return [[devices objectAtIndex:0] retain];
+    }
+    return nil;
+}
+
 // ---------------------------------------------------------------------------
 // Internal context structure
 // ---------------------------------------------------------------------------
@@ -38,7 +49,7 @@ typedef struct {
 
 int metal_is_available(void) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = metal_create_device();
         return device != nil ? 1 : 0;
     }
 }
@@ -49,7 +60,7 @@ int metal_is_available(void) {
 
 MetalContext metal_init(const char* kernel_source_path) {
     @autoreleasepool {
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        id<MTLDevice> device = metal_create_device();
         if (!device) {
             fprintf(stderr, "[metal_shim] No Metal device available\n");
             return NULL;
@@ -265,6 +276,8 @@ uint32_t metal_vanity_grind(
     uint64_t            max_matches,
     const uint8_t*      prefix,
     uint64_t            prefix_len,
+    const uint8_t*      suffix,
+    uint64_t            suffix_len,
     uint8_t*            output_seeds,
     uint64_t            num_threads,
     uint64_t            threadgroup_size
@@ -279,6 +292,7 @@ uint32_t metal_vanity_grind(
         uint32_t seeds_per_thread32 = (uint32_t)seeds_per_thread;
         uint32_t max_matches32 = (uint32_t)max_matches;
         uint32_t prefix_len32 = (uint32_t)prefix_len;
+        uint32_t suffix_len32 = (uint32_t)suffix_len;
         uint32_t num_threads32 = (uint32_t)num_threads;
         uint32_t threadgroup_size32 = (uint32_t)threadgroup_size;
 
@@ -310,12 +324,19 @@ uint32_t metal_vanity_grind(
                        length:prefix_buf_len
                       options:MTLResourceStorageModeShared];
 
+        uint32_t match_meta[2] = { prefix_len32, suffix_len32 };
         id<MTLBuffer> prefixMetaBuffer = [impl->device
-            newBufferWithBytes:&prefix_len32
-                       length:sizeof(uint32_t)
+            newBufferWithBytes:match_meta
+                       length:2 * sizeof(uint32_t)
                       options:MTLResourceStorageModeShared];
 
-        if (!seedBuffer || !matchCountBuffer || !paramsBuffer || !prefixBuffer || !prefixMetaBuffer) {
+        uint32_t suffix_buf_len = suffix_len32 > 0 ? suffix_len32 : 1;
+        id<MTLBuffer> suffixBuffer = [impl->device
+            newBufferWithBytes:(suffix_len32 > 0 ? suffix : (const uint8_t*)"\0")
+                       length:suffix_buf_len
+                      options:MTLResourceStorageModeShared];
+
+        if (!seedBuffer || !matchCountBuffer || !paramsBuffer || !prefixBuffer || !prefixMetaBuffer || !suffixBuffer) {
             fprintf(stderr, "[metal_shim] Buffer allocation failed (vanity_grind)\n");
             return 0;
         }
@@ -329,6 +350,7 @@ uint32_t metal_vanity_grind(
         [encoder setBuffer:paramsBuffer      offset:0 atIndex:2];
         [encoder setBuffer:prefixBuffer      offset:0 atIndex:3];
         [encoder setBuffer:prefixMetaBuffer  offset:0 atIndex:4];
+        [encoder setBuffer:suffixBuffer      offset:0 atIndex:5];
 
         // Use smaller threadgroup for grind (high register pressure)
         uint32_t grind_tg = threadgroup_size32;
@@ -373,6 +395,8 @@ MetalFlight metal_vanity_grind_async(
     uint64_t            max_matches,
     const uint8_t*      prefix,
     uint64_t            prefix_len,
+    const uint8_t*      suffix,
+    uint64_t            suffix_len,
     uint64_t            num_threads,
     uint64_t            threadgroup_size
 ) {
@@ -386,6 +410,7 @@ MetalFlight metal_vanity_grind_async(
         uint32_t seeds_per_thread32 = (uint32_t)seeds_per_thread;
         uint32_t max_matches32 = (uint32_t)max_matches;
         uint32_t prefix_len32 = (uint32_t)prefix_len;
+        uint32_t suffix_len32 = (uint32_t)suffix_len;
         uint32_t num_threads32 = (uint32_t)num_threads;
         uint32_t threadgroup_size32 = (uint32_t)threadgroup_size;
         uint32_t params[6] = {
@@ -414,12 +439,19 @@ MetalFlight metal_vanity_grind_async(
                        length:prefix_buf_len
                       options:MTLResourceStorageModeShared];
 
+        uint32_t match_meta[2] = { prefix_len32, suffix_len32 };
         id<MTLBuffer> prefixMetaBuffer = [impl->device
-            newBufferWithBytes:&prefix_len32
-                       length:sizeof(uint32_t)
+            newBufferWithBytes:match_meta
+                       length:2 * sizeof(uint32_t)
                       options:MTLResourceStorageModeShared];
 
-        if (!seedBuffer || !matchCountBuffer || !paramsBuffer || !prefixBuffer || !prefixMetaBuffer)
+        uint32_t suffix_buf_len = suffix_len32 > 0 ? suffix_len32 : 1;
+        id<MTLBuffer> suffixBuffer = [impl->device
+            newBufferWithBytes:(suffix_len32 > 0 ? suffix : (const uint8_t*)"\0")
+                       length:suffix_buf_len
+                      options:MTLResourceStorageModeShared];
+
+        if (!seedBuffer || !matchCountBuffer || !paramsBuffer || !prefixBuffer || !prefixMetaBuffer || !suffixBuffer)
             return NULL;
 
         id<MTLCommandBuffer> commandBuffer = [impl->queue commandBuffer];
@@ -431,6 +463,7 @@ MetalFlight metal_vanity_grind_async(
         [encoder setBuffer:paramsBuffer      offset:0 atIndex:2];
         [encoder setBuffer:prefixBuffer      offset:0 atIndex:3];
         [encoder setBuffer:prefixMetaBuffer  offset:0 atIndex:4];
+        [encoder setBuffer:suffixBuffer      offset:0 atIndex:5];
 
         uint32_t grind_tg = threadgroup_size32;
         NSUInteger max_tg = [impl->pipeline_grind maxTotalThreadsPerThreadgroup];

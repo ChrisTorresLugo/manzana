@@ -139,6 +139,50 @@ fn main() raises:
     else:
         print("  " + String(mismatches) + " mismatches detected.")
 
+    # Test 3: GPU suffix and starts+ends matching.
+    print("\n--- Test 3: GPU suffix and starts+ends matching ---")
+    var suffix_result = gpu.vanity_grind_match(
+        master_key, UInt64(0), String(""), String("Ys"),
+        UInt32(4096), UInt32(256),
+    )
+    print("  Suffix 'Ys': " + String(Int(suffix_result.num_seeds)) + " matches in 4096 keys")
+    if suffix_result.num_seeds == UInt32(0):
+        raise Error("test_gpu_correctness failed: expected suffix match")
+
+    var suffix_seed = List[UInt8](capacity=32)
+    for k in range(32):
+        suffix_seed.append(suffix_result.seed_buffer[k])
+    var suffix_kp = derive_keypair(suffix_seed)
+    var suffix_pk = List[UInt8](capacity=32)
+    for k in range(32, 64):
+        suffix_pk.append(suffix_kp[k])
+    var suffix_b58 = encode_base58(suffix_pk)
+    if suffix_b58.endswith("Ys"):
+        print("    PASS suffix match: " + suffix_b58)
+    else:
+        raise Error("test_gpu_correctness failed: suffix result did not end with Ys: " + suffix_b58)
+
+    var both_result = gpu.vanity_grind_match(
+        master_key, UInt64(0), String("7"), String("Ys"),
+        UInt32(4096), UInt32(256),
+    )
+    print("  Prefix '7' + suffix 'Ys': " + String(Int(both_result.num_seeds)) + " matches in 4096 keys")
+    if both_result.num_seeds == UInt32(0):
+        raise Error("test_gpu_correctness failed: expected starts-and-ends match")
+
+    var both_seed = List[UInt8](capacity=32)
+    for k in range(32):
+        both_seed.append(both_result.seed_buffer[k])
+    var both_kp = derive_keypair(both_seed)
+    var both_pk = List[UInt8](capacity=32)
+    for k in range(32, 64):
+        both_pk.append(both_kp[k])
+    var both_b58 = encode_base58(both_pk)
+    if both_b58.startswith("7") and both_b58.endswith("Ys"):
+        print("    PASS starts-and-ends match: " + both_b58)
+    else:
+        raise Error("test_gpu_correctness failed: starts-and-ends result mismatch: " + both_b58)
+
     gpu.destroy()
     print("\n=== Done ===")
     if mismatches > 0:

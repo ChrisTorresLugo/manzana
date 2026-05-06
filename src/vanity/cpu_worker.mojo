@@ -5,7 +5,7 @@
 # =============================================================================
 
 from .ed25519 import derive_keypair, derive_pubkey, derive_keypair_with_table, BasePointTable
-from .base58 import encode_base58, encode_base58_check_prefix, check_vanity
+from .base58 import encode_base58, encode_base58_check_prefix, check_vanity, check_vanity_with_case
 
 
 @fieldwise_init
@@ -45,6 +45,36 @@ fn process_seed(
     var pubkey_b58 = encode_base58(pubkey)
 
     if check_vanity(pubkey_b58, criteria.prefix, criteria.contains, criteria.suffix):
+        return VanityMatch(keypair^, pubkey_b58, seed_index)
+
+    var empty = List[UInt8]()
+    return VanityMatch(empty^, String(""), seed_index)
+
+
+fn process_seed_with_table_case(
+    seed: List[UInt8],
+    criteria: MatchCriteria,
+    seed_index: UInt64,
+    table: BasePointTable,
+    ignore_case: Bool,
+) -> VanityMatch:
+    """Process a single seed using precomputed table and optional ignore-case matching."""
+    var keypair = derive_keypair_with_table(seed, table)
+
+    var pubkey = List[UInt8](capacity=32)
+    for i in range(32, 64):
+        pubkey.append(keypair[i])
+
+    var prefix_only = len(criteria.prefix) > 0 and len(criteria.contains) == 0 and len(criteria.suffix) == 0
+    if prefix_only and not ignore_case:
+        var pubkey_b58 = encode_base58_check_prefix(pubkey, criteria.prefix)
+        if len(pubkey_b58) > 0:
+            return VanityMatch(keypair^, pubkey_b58, seed_index)
+        var empty = List[UInt8]()
+        return VanityMatch(empty^, String(""), seed_index)
+
+    var pubkey_b58 = encode_base58(pubkey)
+    if check_vanity_with_case(pubkey_b58, criteria.prefix, criteria.contains, criteria.suffix, ignore_case):
         return VanityMatch(keypair^, pubkey_b58, seed_index)
 
     var empty = List[UInt8]()

@@ -623,6 +623,70 @@ bool base58_check_prefix(
     return out_pos >= prefix_len;
 }
 
+bool base58_check_match(
+    thread const uint8_t* data,
+    constant const uint8_t* prefix,
+    uint prefix_len,
+    constant const uint8_t* suffix,
+    uint suffix_len
+) {
+    if (suffix_len == 0) return base58_check_prefix(data, prefix, prefix_len);
+
+    // Count leading zeros in data
+    uint leading_zeros = 0;
+    for (uint i = 0; i < 32; i++) {
+        if (data[i] == 0) leading_zeros++;
+        else break;
+    }
+
+    uint8_t b58[45];
+    for (int i = 0; i < 45; i++) b58[i] = 0;
+    uint b58_size = 45;
+
+    for (uint i = leading_zeros; i < 32; i++) {
+        uint carry = data[i];
+        for (int j = b58_size - 1; j >= 0; j--) {
+            carry += 256u * uint(b58[j]);
+            b58[j] = uint8_t(carry % 58);
+            carry /= 58;
+        }
+    }
+
+    uint start = 0;
+    while (start < b58_size && b58[start] == 0) start++;
+
+    uint encoded_len = leading_zeros + (b58_size - start);
+    if (prefix_len > encoded_len || suffix_len > encoded_len) return false;
+
+    uint out_pos = 0;
+    uint b58_pos = start;
+
+    while (out_pos < leading_zeros && out_pos < prefix_len) {
+        if (prefix[out_pos] != 49) return false;
+        out_pos++;
+    }
+
+    while (out_pos < prefix_len && b58_pos < b58_size) {
+        if (B58_ALPHABET[b58[b58_pos]] != prefix[out_pos]) return false;
+        out_pos++;
+        b58_pos++;
+    }
+    if (out_pos < prefix_len) return false;
+
+    for (uint s = 0; s < suffix_len; s++) {
+        uint encoded_pos = encoded_len - suffix_len + s;
+        uint8_t actual;
+        if (encoded_pos < leading_zeros) {
+            actual = 49;
+        } else {
+            actual = B58_ALPHABET[b58[start + (encoded_pos - leading_zeros)]];
+        }
+        if (actual != suffix[s]) return false;
+    }
+
+    return true;
+}
+
 // =============================================================================
 // Phase 2 Kernel: vanity_grind
 // =============================================================================
@@ -635,7 +699,8 @@ bool base58_check_prefix(
 //   buffer(1): atomic match_count - 1 uint32
 //   buffer(2): params - 6 uint32: key_lo, key_hi, ctr_lo, ctr_hi, seeds_per_thread, max_matches
 //   buffer(3): prefix string bytes
-//   buffer(4): prefix_len (1 uint32)
+//   buffer(4): match meta - 2 uint32: prefix_len, suffix_len
+//   buffer(5): suffix string bytes
 // =============================================================================
 
 kernel void vanity_grind(
@@ -644,6 +709,7 @@ kernel void vanity_grind(
     constant uint*        params       [[buffer(2)]],
     constant uint8_t*     prefix       [[buffer(3)]],
     constant uint*        prefix_meta  [[buffer(4)]],
+    constant uint8_t*     suffix       [[buffer(5)]],
     uint tid       [[thread_position_in_grid]]
 ) {
     uint key_lo     = params[0];
@@ -653,6 +719,7 @@ kernel void vanity_grind(
     uint seeds_per_thread = params[4];
     uint max_matches = params[5];
     uint prefix_len = prefix_meta[0];
+    uint suffix_len = prefix_meta[1];
     if (seeds_per_thread == 0) seeds_per_thread = 1;
 
     uint2 key = uint2(key_lo, key_hi);
@@ -700,8 +767,8 @@ kernel void vanity_grind(
         uint8_t pubkey[32];
         ge_encode(pubkey_point, pubkey);
 
-        // 6. Check prefix
-        if (!base58_check_prefix(pubkey, prefix, prefix_len))
+        // 6. Check prefix/suffix
+        if (!base58_check_match(pubkey, prefix, prefix_len, suffix, suffix_len))
             continue;
 
         // 7. Write matching seed + pubkey to output (64 bytes per match)

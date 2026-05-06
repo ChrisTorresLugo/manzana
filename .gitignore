@@ -19,6 +19,7 @@ vanity-keypair.json
 vanity-keypair.json.*
 *.checkpoint
 *.log
+.profile/
 
 # Temporary files
 *.tmp

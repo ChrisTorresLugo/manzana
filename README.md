@@ -166,6 +166,21 @@ Notes:
 
 - Current `solana-keygen grind` requires `--use-mnemonic`; the script handles that automatically.
 - Solana CLI does not provide a direct fixed-duration throughput mode like `manzana --bench`.
+- GPU results require a process with Metal device access. Sandboxed terminals may hide Metal devices and force CPU fallback.
+
+### Recent Apple Silicon Results
+
+Measured on an Apple M1 Max with Metal access:
+
+| Scenario | Command | Result |
+| --- | --- | --- |
+| GPU throughput | `./manzana --bench --gpu --max-seconds 1` | ~2.7M to ~2.8M keys/sec |
+| Prefix search | `./manzana --gpu --prefix AB --count 1 --max-seconds 3` | ~0.20s, 524288 keys checked |
+| Suffix search | `./manzana --gpu --ends-with AB:1 --max-seconds 3` | ~0.03s to ~0.04s, 65536 keys checked |
+| Starts and ends search | `./manzana --gpu --starts-and-ends-with A:B:1 --max-seconds 3` | ~0.04s to ~0.05s, 65536 keys checked |
+| CPU throughput | `./manzana --bench --cpu --threads 4 --max-seconds 1` | ~26k to ~36k keys/sec in short local runs |
+
+Exact latency varies by prefix difficulty, current system load, and whether Metal is visible to the process.
 
 ## Troubleshooting
 

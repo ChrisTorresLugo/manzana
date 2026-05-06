@@ -22,6 +22,7 @@ struct MetalGPU:
     var _available: Bool
     var _threadgroup_size: UInt32
     var _device_name: String
+    var _status: String
 
     fn __init__(out self, kernel_path: String) raises:
         """Try to initialize Metal GPU.
@@ -32,11 +33,13 @@ struct MetalGPU:
         self._available = False
         self._threadgroup_size = UInt32(256)
         self._device_name = String("N/A")
+        self._status = String("initializing")
         self._ctx_addr = 0
 
         try:
             self._handle = OwnedDLHandle("./libmetal_shim.dylib")
         except:
+            self._status = String("failed to load ./libmetal_shim.dylib")
             try:
                 # Fallback: load a dummy handle so the struct is fully initialized.
                 # This handle is never used for Metal calls.
@@ -49,8 +52,9 @@ struct MetalGPU:
         var is_avail_fn = self._handle.get_function[fn () -> Int32](
             "metal_is_available"
         )
-        if is_avail_fn() == 0:
-            return
+        var availability_probe = is_avail_fn()
+        if availability_probe == 0:
+            self._status = String("metal_is_available returned false; trying metal_init")
 
         # Initialize Metal context.
         # Pass pointer as Int to avoid UnsafePointer parameterization issues.
@@ -59,9 +63,14 @@ struct MetalGPU:
         self._ctx_addr = init_fn(Int(kp.as_c_string_slice().unsafe_ptr()))
 
         if self._ctx_addr == 0:
+            if availability_probe == 0:
+                self._status = String("metal_is_available returned false and metal_init returned null for kernel path: ") + kernel_path
+            else:
+                self._status = String("metal_init returned null for kernel path: ") + kernel_path
             return
 
         self._available = True
+        self._status = String("available")
 
         # Get recommended threadgroup size
         var tg_fn = self._handle.get_function[fn (Int) -> UInt32](
@@ -94,6 +103,9 @@ struct MetalGPU:
 
     fn device_name(self) -> String:
         return self._device_name
+
+    fn status(self) -> String:
+        return self._status
 
     fn threadgroup_size(self) -> UInt32:
         return self._threadgroup_size
@@ -191,14 +203,17 @@ struct MetalGPU:
         var ctr_hi = UInt32(start_counter >> UInt64(32))
 
         # Prefix: use the String's internal buffer directly via C-string pointer
-        var prefix_str = prefix  # Keep a local copy alive
+        var prefix_str = prefix  # Keep local copies alive
+        var suffix_str = String("")
         var prefix_len = UInt32(len(prefix_str))
+        var suffix_len = UInt32(len(suffix_str))
         var prefix_cptr = Int(prefix_str.as_c_string_slice().unsafe_ptr())
+        var suffix_cptr = Int(suffix_str.as_c_string_slice().unsafe_ptr())
 
         # Get grind function
         var grind_fn = self._handle.get_function[
             fn (
-                Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int
+                Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int
             ) -> UInt32
         ]("metal_vanity_grind")
 
@@ -217,6 +232,8 @@ struct MetalGPU:
             Int(max_matches),
             prefix_cptr,
             Int(prefix_len),
+            suffix_cptr,
+            Int(suffix_len),
             Int(output_buf.unsafe_ptr()),
             Int(dispatch_threads),
             Int(tg),
@@ -256,12 +273,15 @@ struct MetalGPU:
         var ctr_hi = UInt32(start_counter >> UInt64(32))
 
         var prefix_str = prefix
+        var suffix_str = String("")
         var prefix_len = UInt32(len(prefix_str))
+        var suffix_len = UInt32(len(suffix_str))
         var prefix_cptr = Int(prefix_str.as_c_string_slice().unsafe_ptr())
+        var suffix_cptr = Int(suffix_str.as_c_string_slice().unsafe_ptr())
 
         var async_fn = self._handle.get_function[
             fn (
-                Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int
+                Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int
             ) -> Int
         ]("metal_vanity_grind_async")
 
@@ -279,10 +299,79 @@ struct MetalGPU:
             Int(max_matches),
             prefix_cptr,
             Int(prefix_len),
+            suffix_cptr,
+            Int(suffix_len),
             Int(dispatch_threads),
             Int(tg),
         )
         return flight
+
+    fn vanity_grind_match(
+        self,
+        master_key: UInt64,
+        start_counter: UInt64,
+        prefix: String,
+        suffix: String,
+        num_threads: UInt32,
+        max_matches: UInt32,
+    ) -> GpuResult:
+        if not self._available:
+            var empty = List[UInt8]()
+            return GpuResult(empty^, UInt32(0))
+
+        var buffer_size = Int(max_matches) * 64
+        var output_buf = List[UInt8](capacity=buffer_size)
+        for _ in range(buffer_size):
+            output_buf.append(UInt8(0))
+
+        var key_lo = UInt32(master_key & UInt64(0xFFFFFFFF))
+        var key_hi = UInt32(master_key >> UInt64(32))
+        var ctr_lo = UInt32(start_counter & UInt64(0xFFFFFFFF))
+        var ctr_hi = UInt32(start_counter >> UInt64(32))
+
+        var prefix_str = prefix
+        var suffix_str = suffix
+        var prefix_len = UInt32(len(prefix_str))
+        var suffix_len = UInt32(len(suffix_str))
+        var prefix_cptr = Int(prefix_str.as_c_string_slice().unsafe_ptr())
+        var suffix_cptr = Int(suffix_str.as_c_string_slice().unsafe_ptr())
+
+        var grind_fn = self._handle.get_function[
+            fn (
+                Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int
+            ) -> UInt32
+        ]("metal_vanity_grind")
+
+        var tg = self._threadgroup_size
+        if tg > UInt32(64):
+            tg = UInt32(64)
+
+        var dispatch_threads = num_threads
+        if dispatch_threads == UInt32(0):
+            dispatch_threads = UInt32(1)
+
+        var count = grind_fn(
+            self._ctx_addr,
+            Int(key_lo),
+            Int(key_hi),
+            Int(ctr_lo),
+            Int(ctr_hi),
+            Int(1),
+            Int(max_matches),
+            prefix_cptr,
+            Int(prefix_len),
+            suffix_cptr,
+            Int(suffix_len),
+            Int(output_buf.unsafe_ptr()),
+            Int(dispatch_threads),
+            Int(tg),
+        )
+
+        var result = List[UInt8](capacity=Int(count) * 64)
+        for i in range(Int(count) * 64):
+            result.append(output_buf[i])
+
+        return GpuResult(result^, count)
 
     fn vanity_grind_wait(
         self,

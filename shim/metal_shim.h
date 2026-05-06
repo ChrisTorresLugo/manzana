@@ -82,6 +82,8 @@ uint32_t metal_vanity_grind(
     uint64_t            max_matches,
     const uint8_t*      prefix,
     uint64_t            prefix_len,
+    const uint8_t*      suffix,
+    uint64_t            suffix_len,
     uint8_t*            output_seeds,
     uint64_t            num_threads,
     uint64_t            threadgroup_size
@@ -105,6 +107,8 @@ MetalFlight metal_vanity_grind_async(
     uint64_t            max_matches,
     const uint8_t*      prefix,
     uint64_t            prefix_len,
+    const uint8_t*      suffix,
+    uint64_t            suffix_len,
     uint64_t            num_threads,
     uint64_t            threadgroup_size
 );

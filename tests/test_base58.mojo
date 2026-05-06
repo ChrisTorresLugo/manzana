@@ -2,7 +2,10 @@
 # Test: Base58 encoding/decoding
 # =============================================================================
 
-from vanity.base58 import encode_base58, decode_base58, check_vanity
+from vanity.base58 import (
+    encode_base58, decode_base58, check_vanity, check_vanity_with_case,
+    is_base58_pattern,
+)
 
 
 fn test_encode_base58() -> Int:
@@ -157,10 +160,44 @@ fn test_check_vanity() -> Int:
     return failed
 
 
+fn test_base58_patterns_and_ignore_case() -> Int:
+    print("=== test_base58_patterns_and_ignore_case ===")
+    var passed = 0
+    var failed = 0
+
+    if is_base58_pattern(String("ABxyz19")):
+        passed += 1
+    else:
+        failed += 1
+        print("  FAIL valid base58 pattern")
+
+    if not is_base58_pattern(String("0OIl")):
+        passed += 1
+    else:
+        failed += 1
+        print("  FAIL invalid base58 pattern")
+
+    if check_vanity_with_case(String("ABcxyz"), String("abC"), String(""), String(""), True):
+        passed += 1
+    else:
+        failed += 1
+        print("  FAIL ignore-case prefix")
+
+    if not check_vanity_with_case(String("ABcxyz"), String("abC"), String(""), String(""), False):
+        passed += 1
+    else:
+        failed += 1
+        print("  FAIL case-sensitive prefix")
+
+    print("  " + String(passed) + " passed, " + String(failed) + " failed")
+    return failed
+
+
 fn main() raises:
     var total_failed = 0
     total_failed += test_encode_base58()
     total_failed += test_decode_base58()
     total_failed += test_check_vanity()
+    total_failed += test_base58_patterns_and_ignore_case()
     if total_failed > 0:
         raise Error("test_base58 failed: " + String(total_failed) + " checks failed")
